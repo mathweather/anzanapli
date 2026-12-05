@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>フラッシュ暗算</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  [hidden] { display: none !important; }
+  body {
+    font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+    background: #0f172a; color: #e2e8f0;
+    min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    padding: 16px;
+  }
+  main { width: 100%; max-width: 560px; text-align: center; }
+  h1 { font-size: 1.6rem; margin-bottom: 20px; }
+  .card { background: #1e293b; border-radius: 16px; padding: 24px; }
+  .presets { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 20px; }
+  .row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 12px; }
+  select {
+    font: inherit; padding: 8px 12px; border-radius: 8px; min-width: 140px;
+    background: #0f172a; color: inherit; border: 1px solid #475569;
+  }
+  input[type=checkbox] { width: 22px; height: 22px; accent-color: #38bdf8; }
+  button {
+    font: inherit; cursor: pointer; border: none; border-radius: 8px;
+    padding: 10px 18px; background: #334155; color: inherit;
+  }
+  button:hover { filter: brightness(1.2); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px solid #fbbf24; outline-offset: 2px; }
+  button.primary { background: #0284c7; color: #fff; font-weight: bold; }
+  button.big { width: 100%; font-size: 1.2rem; padding: 14px; margin-top: 8px; }
+  button.active { background: #38bdf8; color: #0f172a; font-weight: bold; }
+  .stage {
+    height: 60vh; min-height: 280px; display: flex; align-items: center; justify-content: center;
+    background: #000; border-radius: 16px; margin-bottom: 12px; overflow: hidden;
+  }
+  #display {
+    font-family: Consolas, "Courier New", monospace; font-weight: bold;
+    color: #4ade80; font-variant-numeric: tabular-nums; line-height: 1; white-space: nowrap;
+  }
+  #answer {
+    font: bold 2.4rem Consolas, monospace; width: 100%; text-align: center;
+    padding: 10px; margin: 16px 0 8px; border-radius: 8px;
+    background: #0f172a; color: inherit; border: 2px solid #475569;
+  }
+  .verdict { font-size: 2.2rem; font-weight: bold; margin-bottom: 8px; }
+  .ok { color: #4ade80; }
+  .ng { color: #f87171; }
+  .total { font: bold 3rem Consolas, monospace; margin: 8px 0; }
+  .list { color: #94a3b8; margin: 12px 0; line-height: 1.8; word-spacing: 4px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 16px; }
+  .stats { margin-top: 16px; color: #94a3b8; font-size: .9rem; }
+  .stats button { font-size: .8rem; padding: 4px 10px; margin-left: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <section id="setup">
+    <h1>フラッシュ暗算</h1>
+    <div class="card">
+      <div class="presets" id="presets"></div>
+      <div class="row"><label for="digits">桁数</label><select id="digits"></select></div>
+      <div class="row"><label for="count">口数（出る数字の個数）</label><select id="count"></select></div>
+      <div class="row"><label for="seconds">表示時間（全体）</label><select id="seconds"></select></div>
+      <div class="row"><label for="minus">引き算を混ぜる</label><input type="checkbox" id="minus"></div>
+      <div class="row"><label for="sound">効果音</label><input type="checkbox" id="sound" checked></div>
+      <button class="primary big" id="start">スタート</button>
+    </div>
+    <div class="stats"><span id="stats"></span><button id="reset">記録を消す</button></div>
+  </section>
+
+  <section id="play" hidden>
+    <div class="stage"><div id="display" aria-live="assertive"></div></div>
+    <button id="cancel">中止（Esc）</button>
+  </section>
+
+  <section id="input" hidden>
+    <form class="card" id="form">
+      <label for="answer">合計はいくつ？</label>
+      <input id="answer" type="text" inputmode="numeric" autocomplete="off">
+      <button class="primary big" type="submit">答え合わせ</button>
+    </form>
+  </section>
+
+  <section id="result" hidden>
+    <div class="card">
+      <div class="verdict" id="verdict"></div>
+      <div>正しい答え</div>
+      <div class="total" id="total"></div>
+      <div id="yours"></div>
+      <div class="list" id="list"></div>
+      <div class="buttons">
+        <button class="primary" id="next">次の問題</button>
+        <button id="replay">同じ問題をもう一度</button>
+        <button id="back">設定にもどる</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const PRESETS = [
+  { name: "入門",   digits: 1, count: 5,  seconds: 5 },
+  { name: "初級",   digits: 1, count: 10, seconds: 5 },
+  { name: "中級",   digits: 2, count: 10, seconds: 7 },
+  { name: "上級",   digits: 2, count: 15, seconds: 5 },
+  { name: "達人",   digits: 3, count: 15, seconds: 3 },
+];
+const STORE = "flash-anzan";
+
+let numbers = [];
+let answered = false;   // 同じ問題の再挑戦は記録に含めない
+let isReplay = false;
+let timers = [];
+let audio = null;
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; }
+}
+function save(patch) {
+  try { localStorage.setItem(STORE, JSON.stringify({ ...load(), ...patch })); } catch {}
+}
+
+function fill(select, values, label) {
+  for (const v of values) select.add(new Option(label(v), v));
+}
+fill($("digits"), [1, 2, 3, 4], v => `${v}桁`);
+fill($("count"), [3, 5, 7, 10, 15, 20, 30], v => `${v}口`);
+fill($("seconds"), [2, 3, 5, 7, 10, 15, 20, 30], v => `${v}秒`);
+
+function settings() {
+  return {
+    digits: +$("digits").value, count: +$("count").value, seconds: +$("seconds").value,
+    minus: $("minus").checked, sound: $("sound").checked,
+  };
+}
+function apply(s) {
+  for (const k of ["digits", "count", "seconds"]) $(k).value = s[k];
+  for (const k of ["minus", "sound"]) if (k in s) $(k).checked = s[k];
+  markPreset();
+}
+function markPreset() {
+  const s = settings();
+  [...$("presets").children].forEach((b, i) => {
+    const p = PRESETS[i];
+    const on = p.digits === s.digits && p.count === s.count && p.seconds === s.seconds;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", on);
+  });
+}
+for (const p of PRESETS) {
+  const b = document.createElement("button");
+  b.textContent = p.name;
+  b.onclick = () => { apply(p); save({ settings: settings() }); };
+  $("presets").append(b);
+}
+$("setup").addEventListener("change", () => { markPreset(); save({ settings: settings() }); });
+
+function showStats() {
+  const { played = 0, correct = 0, streak = 0, best = 0 } = load();
+  const rate = played ? Math.round(correct / played * 100) : 0;
+  $("stats").textContent = `挑戦 ${played}回／正解率 ${rate}%／連続正解 ${streak}（最高 ${best}）`;
+}
+
+function show(id) {
+  for (const s of ["setup", "play", "input", "result"]) $(s).hidden = s !== id;
+}
+
+// 途中の合計がマイナスにならないように数列を作る
+function generate({ digits, count, minus }) {
+  const min = digits === 1 ? 1 : 10 ** (digits - 1);
+  const max = 10 ** digits - 1;
+  const list = [];
+  let sum = 0;
+  for (let i = 0; i < count; i++) {
+    let n = min + Math.floor(Math.random() * (max - min + 1));
+    if (minus && n <= sum && Math.random() < 0.4) n = -n;
+    list.push(n);
+    sum += n;
+  }
+  return list;
+}
+
+function beep(freq, duration = 0.05) {
+  if (!$("sound").checked) return;
+  try {
+    audio ||= new AudioContext();
+    audio.resume();
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.15, audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + duration);
+    osc.connect(gain).connect(audio.destination);
+    osc.start();
+    osc.stop(audio.currentTime + duration);
+  } catch {}
+}
+
+function stop() {
+  timers.forEach(clearTimeout);
+  timers = [];
+}
+const at = (ms, fn) => timers.push(setTimeout(fn, ms));
+
+function setDisplay(text) {
+  const el = $("display");
+  const stage = el.parentElement;
+  // 最長の数字が枠に収まる文字サイズにする
+  const chars = Math.max(...numbers.map(n => String(n).length), 2);
+  el.style.fontSize = Math.min(stage.clientWidth / (chars * 0.65), stage.clientHeight * 0.65) + "px";
+  el.textContent = text;
+}
+
+function play() {
+  stop();
+  show("play");
+  $("cancel").focus();
+  const interval = settings().seconds * 1000 / numbers.length;
+
+  ["3", "2", "1"].forEach((c, i) => at(i * 700, () => { setDisplay(c); beep(440, 0.1); }));
+  at(2100, () => setDisplay(""));
+
+  const begin = 2600;
+  numbers.forEach((n, i) => {
+    at(begin + i * interval, () => { setDisplay(String(n)); beep(880); });
+    // 数字の間に空白を挟み、同じ数字が続いても区別できるようにする
+    at(begin + i * interval + interval * 0.75, () => setDisplay(""));
+  });
+
+  at(begin + numbers.length * interval + 200, () => {
+    show("input");
+    $("answer").value = "";
+    $("answer").focus();
+  });
+}
+
+function newProblem() {
+  numbers = generate(settings());
+  answered = false;
+  isReplay = false;
+  play();
+}
+
+$("form").addEventListener("submit", e => {
+  e.preventDefault();
+  const raw = $("answer").value.normalize("NFKC").replace(/[,\s]/g, "");
+  if (!/^-?\d+$/.test(raw)) { $("answer").select(); return; }
+
+  const total = numbers.reduce((a, b) => a + b, 0);
+  const ok = Number(raw) === total;
+  if (!answered && !isReplay) {
+    const { played = 0, correct = 0, streak = 0, best = 0 } = load();
+    const next = ok ? streak + 1 : 0;
+    save({ played: played + 1, correct: correct + (ok ? 1 : 0), streak: next, best: Math.max(best, next) });
+  }
+  answered = true;
+
+  $("verdict").textContent = ok ? "⭕ 正解！" : "❌ ざんねん";
+  $("verdict").className = "verdict " + (ok ? "ok" : "ng");
+  $("total").textContent = total;
+  $("yours").textContent = `あなたの答え：${Number(raw)}`;
+  $("list").textContent = numbers.map((n, i) => i === 0 ? n : (n < 0 ? `− ${-n}` : `+ ${n}`)).join(" ");
+  show("result");
+  $("next").focus();
+  if (ok) { beep(988, 0.15); at(120, () => beep(1319, 0.3)); }
+  else beep(196, 0.4);
+});
+
+function home() {
+  stop();
+  showStats();
+  show("setup");
+  $("start").focus();
+}
+
+$("start").onclick = newProblem;
+$("next").onclick = newProblem;
+$("replay").onclick = () => { isReplay = true; play(); };
+$("back").onclick = home;
+$("cancel").onclick = home;
+$("reset").onclick = () => {
+  if (!confirm("これまでの記録を消しますか？")) return;
+  save({ played: 0, correct: 0, streak: 0, best: 0 });
+  showStats();
+};
+
+document.addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.repeat) e.preventDefault();
+  if (e.key === "Escape" && $("setup").hidden) home();
+});
+
+apply({ ...PRESETS[0], ...load().settings });
+showStats();
+$("start").focus();
+</script>
+</body>
+</html>
